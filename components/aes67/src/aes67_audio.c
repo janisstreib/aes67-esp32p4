@@ -40,6 +40,7 @@ struct aes67_audio_ctx {
     i2s_chan_handle_t tx_chan;
     i2s_chan_handle_t rx_chan;
     aes67_audio_config_t config;
+    aes67_capture_source_t capture_source;
     bool running;
     uint32_t frame_size;        /* frames per packet period */
 };
@@ -311,6 +312,15 @@ void aes67_audio_capture_notify_once(aes67_audio_handle_t handle, TaskHandle_t t
     s_capture_waiter = task;
 }
 
+void aes67_audio_capture_notify_from_app(void)
+{
+    TaskHandle_t waiter = s_capture_waiter;
+    if (waiter) {
+        s_capture_waiter = NULL;
+        xTaskNotifyGive(waiter);
+    }
+}
+
 
 
 /* --- Public API ----------------------------------------------------------- */
@@ -349,6 +359,11 @@ esp_err_t aes67_audio_init(const aes67_audio_config_t *audio_config,
              audio_config->channels,
              audio_config->word_length,
              (unsigned long)ctx->frame_size);
+
+    ctx->capture_source = audio_config->capture_source;
+    if (ctx->capture_source == AES67_CAPTURE_APP) {
+        ESP_LOGI(TAG, "RX path: APP (I2S capture disabled)");
+    }
 
     esp_err_t ret;
 
@@ -471,8 +486,11 @@ esp_err_t aes67_audio_start(aes67_audio_handle_t handle)
         }
     }
 
-    /* Register RX DMA ISR (capture: I2S -> stream buffer) */
-    if (s_capture_stream_buf != NULL) {
+    /* Register RX DMA ISR (capture: I2S -> stream buffer). In APP capture
+     * mode the RX channel is initialized but never enabled or serviced:
+     * only the application (e.g. a USB bridge) fills the capture buffer. */
+    if (s_capture_stream_buf != NULL &&
+        handle->capture_source == AES67_CAPTURE_I2S) {
         i2s_event_callbacks_t rx_cbs = {
             .on_recv = on_i2s_rx_recv,
             .on_recv_q_ovf = NULL,
@@ -496,12 +514,13 @@ esp_err_t aes67_audio_start(aes67_audio_handle_t handle)
         return ret;
     }
 
-    ret = i2s_channel_enable(handle->rx_chan);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to enable RX channel: %s", esp_err_to_name(ret));
-        /* Non-fatal: TX still works */
+    if (handle->capture_source == AES67_CAPTURE_I2S) {
+        ret = i2s_channel_enable(handle->rx_chan);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to enable RX channel: %s", esp_err_to_name(ret));
+            /* Non-fatal: TX still works */
+        }
     }
-
     handle->running = true;
 
     ESP_LOGI(TAG, "Audio started (DMA: %d desc x %d frames, DMA-paced)",

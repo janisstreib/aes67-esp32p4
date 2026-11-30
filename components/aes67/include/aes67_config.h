@@ -76,6 +76,14 @@ typedef enum {
     AES67_OUTPUT_CALLBACK,          /* User callback per packet */
 } aes67_output_mode_t;
 
+/* Who writes the capture stream buffer: the I2S RX DMA ISR (default) or
+ * the application (e.g. a USB bridge). In APP mode the RX I2S channel is
+ * never enabled, so only the app fills the capture buffer. */
+typedef enum {
+    AES67_CAPTURE_I2S = 0,
+    AES67_CAPTURE_APP,
+} aes67_capture_source_t;
+
 /* Callback for received audio data (when output_mode == AES67_OUTPUT_CALLBACK) */
 typedef void (*aes67_audio_data_cb_t)(const int32_t *samples,
                                        uint32_t frame_count,
@@ -189,6 +197,7 @@ typedef struct {
     uint16_t packet_time_us;            /* Packet time in microseconds */
     uint8_t channels;                   /* Number of audio channels (1-8) */
     aes67_codec_t codec;                /* Audio codec */
+    aes67_capture_source_t capture_source; /* Who fills the capture buffer (I2S default) */
 } aes67_audio_config_t;
 
 /* I2S pin configuration */
@@ -244,6 +253,7 @@ typedef struct {
         .packet_time_us = CONFIG_AES67_DEFAULT_PACKET_TIME_US, \
         .channels = CONFIG_AES67_DEFAULT_CHANNELS, \
         .codec = AES67_CODEC_L24, \
+        .capture_source = AES67_CAPTURE_I2S, \
     }, \
     .i2s_pins = { \
         .mck_gpio = CONFIG_AES67_I2S_MCK_GPIO, \

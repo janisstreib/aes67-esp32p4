@@ -1,0 +1,5 @@
+dependencies:
+  # Pulled unconditionally: the bridge component always registers and only
+  # links esp_tinyusb when CONFIG_USB_AUDIO_BRIDGE is on, but the component
+  # manager resolves dependencies before Kconfig results are visible.
+  espressif/esp_tinyusb: "^3.0.1"

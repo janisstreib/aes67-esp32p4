@@ -1,0 +1,6 @@
+# USB Audio Class bridge enabled (test/bench configuration overlay;
+# stacked on top of sdkconfig.defaults via SDKCONFIG_DEFAULTS).
+CONFIG_USB_AUDIO_BRIDGE=y
+CONFIG_USB_AUDIO_BRIDGE_TASK_PRIO=10
+CONFIG_USB_AUDIO_BRIDGE_FB_TARGET_FRAMES=24
+CONFIG_USB_AUDIO_BRIDGE_FB_RANGE_PPM=1000

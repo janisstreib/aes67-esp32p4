@@ -51,6 +51,7 @@
 #include "es8311.h"
 #include "nvs.h"
 #include "aes67_webui.h"
+#include "usb_audio_bridge.h"
 
 /* Session handle for SAP callback */
 static aes67_session_handle_t s_session = NULL;
@@ -64,6 +65,19 @@ static void sap_discovery_cb(bool is_announce,
     if (!is_announce || !source || s_sink_added || !s_session) {
         return;
     }
+
+#if CONFIG_USB_AUDIO_BRIDGE
+    /* The bridge speaks 48 kHz only (fixed UAC2 format, no resampler):
+     * skip sources with any other rate instead of emitting pitch-shifted
+     * audio. Codec is not filtered. */
+    aes67_sdp_t sdp;
+    if (aes67_sdp_parse(source->sdp, &sdp) != ESP_OK ||
+        sdp.sample_rate != 48000) {
+        ESP_LOGI("main", "skipping \"%s\": sample rate %lu != 48000",
+                 source->name, (unsigned long)sdp.sample_rate);
+        return;
+    }
+#endif
 
     /* Subscribe to any discovered source (first one wins) */
 
@@ -323,6 +337,10 @@ static esp_err_t ctl_volume_set(void *ud, int32_t v)
     return err;
 }
 
+#if CONFIG_USB_AUDIO_BRIDGE
+static void register_usb_bridge_controls(aes67_webui_handle_t webui);
+#endif
+
 static void register_codec_controls(aes67_webui_handle_t webui)
 {
     const aes67_webui_control_t mic = {
@@ -337,7 +355,91 @@ static void register_codec_controls(aes67_webui_handle_t webui)
     };
     aes67_webui_add_control(webui, &mic);
     aes67_webui_add_control(webui, &vol);
+#if CONFIG_USB_AUDIO_BRIDGE
+    register_usb_bridge_controls(webui);
+#endif
 }
+
+#if CONFIG_USB_AUDIO_BRIDGE
+/* Read-only bridge status controls. The host owns volume/mute (the UAC2
+ * feature unit requests are accepted but not applied), so these are get-only. */
+static esp_err_t ctl_usb_get_status(void *ud, usb_audio_bridge_status_t *st)
+{
+    (void)ud;
+    return usb_audio_bridge_get_status(st);
+}
+
+static esp_err_t ctl_usb_enumerated_get(void *ud, int32_t *v)
+{
+    usb_audio_bridge_status_t st;
+    esp_err_t err = ctl_usb_get_status(ud, &st);
+    *v = (err == ESP_OK && st.enumerated) ? 1 : 0;
+    return err;
+}
+
+static esp_err_t ctl_usb_streaming_get(void *ud, int32_t *v)
+{
+    usb_audio_bridge_status_t st;
+    esp_err_t err = ctl_usb_get_status(ud, &st);
+    *v = (err == ESP_OK && st.streaming) ? 1 : 0;
+    return err;
+}
+
+static esp_err_t ctl_usb_feedback_ppm_get(void *ud, int32_t *v)
+{
+    usb_audio_bridge_status_t st;
+    esp_err_t err = ctl_usb_get_status(ud, &st);
+    /* feedback_16_16 is samples per microframe: ppm deviation from 48 kHz */
+    *v = (int32_t)(((int64_t)st.feedback_16_16 - (6 << 16)) * 1000000 / (6 << 16));
+    return err;
+}
+
+static esp_err_t ctl_usb_rx_drops_get(void *ud, int32_t *v)
+{
+    usb_audio_bridge_status_t st;
+    esp_err_t err = ctl_usb_get_status(ud, &st);
+    *v = (int32_t)st.rx_drops;
+    return err;
+}
+
+static esp_err_t ctl_usb_tx_underflows_get(void *ud, int32_t *v)
+{
+    usb_audio_bridge_status_t st;
+    esp_err_t err = ctl_usb_get_status(ud, &st);
+    *v = (int32_t)st.tx_underflows;
+    return err;
+}
+
+static esp_err_t ctl_usb_set_ro(void *ud, int32_t v)
+{
+    (void)ud; (void)v;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+static void register_usb_bridge_controls(aes67_webui_handle_t webui)
+{
+    const aes67_webui_control_t ctl[] = {
+        { .name = "usb.enumerated", .label = "USB host attached", .unit = "",
+          .min = 0, .max = 1, .step = 1,
+          .get = ctl_usb_enumerated_get, .set = ctl_usb_set_ro },
+        { .name = "usb.streaming", .label = "USB streaming", .unit = "",
+          .min = 0, .max = 1, .step = 1,
+          .get = ctl_usb_streaming_get, .set = ctl_usb_set_ro },
+        { .name = "usb.feedback_ppm", .label = "USB feedback", .unit = "ppm",
+          .min = INT32_MIN, .max = INT32_MAX, .step = 1,
+          .get = ctl_usb_feedback_ppm_get, .set = ctl_usb_set_ro },
+        { .name = "usb.rx_drops", .label = "USB RX drops", .unit = "",
+          .min = INT32_MIN, .max = INT32_MAX, .step = 1,
+          .get = ctl_usb_rx_drops_get, .set = ctl_usb_set_ro },
+        { .name = "usb.tx_underflows", .label = "USB TX underflows", .unit = "",
+          .min = INT32_MIN, .max = INT32_MAX, .step = 1,
+          .get = ctl_usb_tx_underflows_get, .set = ctl_usb_set_ro },
+    };
+    for (size_t i = 0; i < sizeof(ctl) / sizeof(ctl[0]); i++) {
+        aes67_webui_add_control(webui, &ctl[i]);
+    }
+}
+#endif
 
 /*
  * Initialize the ES8311 audio codec via I2C.
@@ -485,6 +587,11 @@ void app_main(void)
     aes67_cfg.audio.word_length   = 3;       /* 24-bit = 3 bytes */
     aes67_cfg.audio.packet_time_us = 1000;   /* 1ms packet time per AES67 */
 
+    /* USB audio bridge: switches the node to CALLBACK output, installs the
+     * bridge audio callback, and disables I2S capture (USB replaces the
+     * onboard mic). No-op when CONFIG_USB_AUDIO_BRIDGE is off. */
+    ESP_ERROR_CHECK(usb_audio_bridge_configure(&aes67_cfg));
+
     /* Initialize the AES67 node */
     aes67_node_handle_t node = NULL;
     ESP_ERROR_CHECK(aes67_node_init(&aes67_cfg, &node));
@@ -492,6 +599,15 @@ void app_main(void)
     /* Start PTP sync, RTP engine, SAP announcements, the Ethernet receive
      * hook and audio I/O. This enables I2S, which starts MCLK generation. */
     ESP_ERROR_CHECK(aes67_node_start(node));
+
+    /* Bring up the USB device once the node's session/audio handles exist */
+#if CONFIG_USB_AUDIO_BRIDGE
+    esp_err_t bridge_err = usb_audio_bridge_start(node);
+    if (bridge_err != ESP_OK) {
+        ESP_LOGW(TAG, "USB audio bridge start failed: %s",
+                 esp_err_to_name(bridge_err));
+    }
+#endif
 
     /* Initialize ES8311 codec AFTER I2S is running (MCLK must be active).
      * This is the critical init order discovered through testing. */
@@ -527,10 +643,12 @@ void app_main(void)
         }
     }
 
-#if CONFIG_EXAMPLE_CREATE_MIC_SOURCE
+#if CONFIG_EXAMPLE_CREATE_MIC_SOURCE && !CONFIG_USB_AUDIO_BRIDGE
     /* Create a mic source at boot so receivers (e.g. an AES67 speaker)
      * can subscribe without any remote source being present. The ES8311
-     * ADC is mono; the stream is stereo L24 at the default 1 ms ptime. */
+     * ADC is mono; the stream is stereo L24 at the default 1 ms ptime.
+     * Skipped when the USB audio bridge is enabled: the bridge replaces
+     * the onboard mic entirely and creates its source on USB alt setting. */
     {
         uint8_t src_id = 0;
         esp_err_t src_err = aes67_session_add_source(session, CONFIG_EXAMPLE_MIC_SOURCE_NAME,

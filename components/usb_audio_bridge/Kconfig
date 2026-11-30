@@ -1,0 +1,61 @@
+menu "USB Audio Class bridge"
+
+    config USB_AUDIO_BRIDGE
+        bool "USB Audio Class bridge (USB speaker/mic)"
+        default n
+        depends on SOC_USB_OTG_SUPPORTED
+        help
+            Expose the node as a USB Audio Class 2.0 device (48 kHz, 24-bit,
+            stereo in and out). USB host playback is bridged into the AES67
+            network as a capture source; network audio is bridged back to the
+            USB host as a microphone while the local I2S DAC keeps monitoring.
+
+    config USB_AUDIO_BRIDGE_MANUFACTURER
+        string "USB manufacturer string"
+        depends on USB_AUDIO_BRIDGE
+        default "aes67-esp32p4"
+        help
+            String reported to the USB host as the device manufacturer.
+
+    config USB_AUDIO_BRIDGE_PRODUCT
+        string "USB product name"
+        depends on USB_AUDIO_BRIDGE
+        default "ESP32-P4 AES67 Bridge"
+        help
+            How the device presents itself to the USB host. Also used as the
+            audio function name.
+
+    config USB_AUDIO_BRIDGE_SERIAL
+        string "USB serial number"
+        depends on USB_AUDIO_BRIDGE
+        default "000000000001"
+        help
+            Serial number string reported to the USB host.
+
+    config USB_AUDIO_BRIDGE_TASK_PRIO
+        int "USB bridge TinyUSB task priority"
+        depends on USB_AUDIO_BRIDGE
+        default 10
+        range 3 20
+        help
+            Priority of the TinyUSB device task pinned to core 1.
+
+    config USB_AUDIO_BRIDGE_FB_TARGET_FRAMES
+        int "Feedback PI target capture-buffer level (frames)"
+        depends on USB_AUDIO_BRIDGE
+        default 24
+        range 8 480
+        help
+            Target level of the capture stream buffer, in 1 ms frames, that
+            the feedback PI controller steers the host towards.
+
+    config USB_AUDIO_BRIDGE_FB_RANGE_PPM
+        int "Feedback PI correction range (ppm)"
+        depends on USB_AUDIO_BRIDGE
+        default 1000
+        range 100 5000
+        help
+            Maximum feedback correction applied around the nominal sample
+            rate, in parts per million.
+
+endmenu

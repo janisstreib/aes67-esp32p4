@@ -97,6 +97,13 @@ StreamBufferHandle_t aes67_audio_get_capture_buf(aes67_audio_handle_t handle);
 void aes67_audio_capture_notify_once(aes67_audio_handle_t handle, TaskHandle_t task);
 
 /**
+ * Wake the registered one-shot capture waiter from an application-fed
+ * capture source (APP capture_source: there is no DMA ISR to do it).
+ * No-op when no task is waiting.
+ */
+void aes67_audio_capture_notify_from_app(void);
+
+/**
  * Reference clock the TX DMA ISR stamps its playout snapshots with
  * (nanoseconds; must be callable from an ISR). Set by the clock-recovery
  * loop before the audio is started; NULL disables the snapshots.

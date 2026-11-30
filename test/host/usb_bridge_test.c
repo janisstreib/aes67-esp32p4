@@ -1,0 +1,138 @@
+/*
+ */
+/*
+ * Host tests for the USB audio bridge pure helpers: 24-bit packed
+ * <-> int32 conversion and the asynchronous feedback PI controller.
+ */
+
+#include "usb_audio_format.h"
+#include <stdio.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(cond) do { if (!(cond)) { failures++; \
+    fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static void test_unpack_sign_extension(void)
+{
+    static const uint8_t in[3][3] = {
+        { 0x00, 0x00, 0x80 },   /* LE 24-bit min = -2^23 */
+        { 0x00, 0x00, 0x01 },   /* 1 -> top-justified 0x01000000 */
+        { 0xFF, 0x7F, 0x00 },   /* 0x7FFF */
+    };
+    int32_t out[3];
+    usb_audio_unpack24_to_i32(in, 3, out);
+    CHECK(out[0] == (int32_t)0x80000000);
+    CHECK(out[1] == (int32_t)0x01000000);
+    CHECK(out[2] == (int32_t)0x007FFF00);
+}
+
+static void test_pack_truncates_low_byte(void)
+{
+    uint8_t packed[3];
+    const int32_t in = (int32_t)0x01000000;   /* top 24 bits = 0x010000 */
+    usb_audio_pack_i32_to24(&in, 1, packed);
+    CHECK(packed[0] == 0x00);
+    CHECK(packed[1] == 0x00);
+    CHECK(packed[2] == 0x01);
+}
+
+static void test_round_trip(void)
+{
+    /* Sweep: 0, +/-1 LSB of 24-bit, +/- full scale, a mid value */
+    static const int32_t vals[] = {
+        0, 0x00800000, -0x00800000, 0x7FFF00, -0x7FFF00, 0x12345600, -0x12345600,
+    };
+    uint8_t packed[3];
+    int32_t back;
+    for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++) {
+        usb_audio_pack_i32_to24(&vals[i], 1, packed);
+        usb_audio_unpack24_to_i32(packed, 1, &back);
+        CHECK(back == vals[i]);
+    }
+}
+
+static void test_pi_nominal_and_direction(void)
+{
+    usb_audio_fb_ctrl_t c;
+    usb_audio_fb_ctrl_init(&c);
+    CHECK(usb_audio_fb_pi_step(&c, c.target_frames) == c.nominal_16_16);
+
+    /* host slightly fast: buffer grows above target -> lower feedback */
+    uint32_t low = usb_audio_fb_pi_step(&c, c.target_frames + 12);
+    CHECK(low < c.nominal_16_16);
+
+    /* host slightly slow: buffer drains below target -> higher feedback */
+    usb_audio_fb_ctrl_init(&c);
+    uint32_t high = usb_audio_fb_pi_step(&c, c.target_frames - 12);
+    CHECK(high > c.nominal_16_16);
+}
+
+static void test_pi_clamps(void)
+{
+    usb_audio_fb_ctrl_t c;
+    usb_audio_fb_ctrl_init(&c);
+    int64_t range = ((int64_t)c.nominal_16_16 * c.range_ppm) / 1000000;
+    uint32_t min_fb = (uint32_t)(c.nominal_16_16 - range);
+    uint32_t max_fb = (uint32_t)(c.nominal_16_16 + range);
+
+    uint32_t fb = usb_audio_fb_pi_step(&c, c.target_frames - 1000000);
+    CHECK(fb >= min_fb && fb <= max_fb);
+    for (int i = 0; i < 100; i++) {
+        fb = usb_audio_fb_pi_step(&c, c.target_frames - 1000000);
+    }
+    CHECK(fb >= min_fb && fb <= max_fb);
+}
+
+static void test_pi_converges(void)
+{
+    /* Simulated host: buffer level evolves as level += (fb>>16) - 6 per
+     * step (the host sends at the rate we report; the TIC drains at the
+     * true 6.0 rate). With a correct controller the error must shrink. */
+    usb_audio_fb_ctrl_t c;
+    usb_audio_fb_ctrl_init(&c);
+    int32_t level = c.target_frames + 500;
+    int32_t err0 = level - c.target_frames;
+    for (int i = 0; i < 1000; i++) {
+        uint32_t fb = usb_audio_fb_pi_step(&c, level);
+        level += (int32_t)(fb >> 16) - 6;
+    }
+    int32_t err1 = level - c.target_frames;
+    if (err1 < 0) err1 = -err1;
+    if (err0 < 0) err0 = -err0;
+    CHECK(err1 < err0 / 10);
+}
+
+static void test_pi_slew_limited(void)
+{
+    usb_audio_fb_ctrl_t c;
+    usb_audio_fb_ctrl_init(&c);
+    uint32_t slew = c.nominal_16_16 / 2000;
+    uint32_t prev = usb_audio_fb_pi_step(&c, c.target_frames);
+    for (int i = 0; i < 20; i++) {
+        uint32_t fb = usb_audio_fb_pi_step(&c, c.target_frames - 4000);
+        int64_t d = (int64_t)fb - (int64_t)prev;
+        if (d < 0) d = -d;
+        CHECK(d <= (int64_t)slew);
+        prev = fb;
+    }
+}
+
+int main(void)
+{
+    test_unpack_sign_extension();
+    test_pack_truncates_low_byte();
+    test_round_trip();
+    test_pi_nominal_and_direction();
+    test_pi_clamps();
+    test_pi_converges();
+    test_pi_slew_limited();
+
+    if (failures) {
+        fprintf(stderr, "usb_bridge_test: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("usb_bridge_test: all checks passed\n");
+    return 0;
+}
