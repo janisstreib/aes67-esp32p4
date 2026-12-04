@@ -6,6 +6,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "usb_audio_bridge.h"
 #include "usb_audio_descriptors.h"
@@ -34,10 +35,11 @@ static volatile bool s_mic_streaming; /* AS IN interface alt1 active */
 static portMUX_TYPE s_status_mux = portMUX_INITIALIZER_UNLOCKED;
 static usb_audio_bridge_status_t s_status;
 
-/* Feedback PI state, written from the feedback interval ISR and the worker. */
+/* Feedback PI state, written from the worker task (1 ms cadence). */
 static portMUX_TYPE s_fb_mux = portMUX_INITIALIZER_UNLOCKED;
 static usb_audio_fb_ctrl_t s_fb_ctrl;
 static uint32_t s_capture_level_frames; /* capture buffer level, frames */
+static int64_t s_last_fb_us;            /* last PI step, microseconds */
 
 #define BRIDGE_SRC_NONE   0xFF
 #define FB_NOMINAL_16_16  (6UL << 16) /* 48000 samples / 8000 microframes per s */
@@ -86,9 +88,10 @@ static void bridge_worker(void *arg)
 
         aes67_clock_status_t st;
         if (aes67_node_get_clock_status(s_node, &st) == ESP_OK) {
-            int32_t nominal = (int32_t)(((int64_t)FB_NOMINAL_16_16 * (1000000 + st.rate_error_ppb)) / 1000000);
+            uint32_t nominal = usb_audio_fb_nominal_scaled(FB_NOMINAL_16_16,
+                                                           st.rate_error_ppb);
             portENTER_CRITICAL(&s_fb_mux);
-            s_fb_ctrl.nominal_16_16 = (uint32_t)nominal;
+            s_fb_ctrl.nominal_16_16 = nominal;
             portEXIT_CRITICAL(&s_fb_mux);
         }
 
@@ -125,6 +128,28 @@ static void bridge_worker(void *arg)
             /* Hand the fresh data to the TIC frame task (APP capture has no
              * DMA ISR to wake it). */
             aes67_audio_capture_notify_from_app();
+        }
+
+        /* Explicit feedback: step the PI controller from task context at a
+         * ~1 ms cadence. The driver's feedback endpoint is re-armed on
+         * transfer completion and sends whatever value tud_audio_n_fb_set()
+         * last stored, so no SOF events are needed -- queuing them at high
+         * speed overflowed the usbd task queue. */
+        int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&s_status_mux);
+        bool streaming = s_status.streaming;
+        portEXIT_CRITICAL(&s_status_mux);
+        if (streaming && s_fb_ctrl.nominal_16_16 != 0 &&
+            now - s_last_fb_us >= 1000) {
+            portENTER_CRITICAL(&s_fb_mux);
+            uint32_t fb = usb_audio_fb_pi_step(&s_fb_ctrl, (int32_t)s_capture_level_frames);
+            portEXIT_CRITICAL(&s_fb_mux);
+            if (tud_audio_n_fb_set(0, fb)) {
+                portENTER_CRITICAL(&s_status_mux);
+                s_status.feedback_16_16 = fb;
+                portEXIT_CRITICAL(&s_status_mux);
+            }
+            s_last_fb_us = now;
         }
     }
     s_worker = NULL;
@@ -247,25 +272,6 @@ bool bridge_set_itf_cb(uint8_t itf, uint8_t alt)
     return true;
 }
 
-/* Feedback interval ISR (1 ms at HS): capture-buffer level -> PI -> explicit
- * 16.16 feedback value handed to the driver. */
-void bridge_feedback_interval_isr(uint8_t func_id, uint8_t interval_shift)
-{
-    (void)interval_shift;
-    if (s_fb_ctrl.nominal_16_16 == 0) {
-        return;
-    }
-    portENTER_CRITICAL_ISR(&s_fb_mux);
-    uint32_t fb = usb_audio_fb_pi_step(&s_fb_ctrl, (int32_t)s_capture_level_frames);
-    portEXIT_CRITICAL_ISR(&s_fb_mux);
-
-    if (tud_audio_n_fb_set(func_id, fb)) {
-        portENTER_CRITICAL_ISR(&s_status_mux);
-        s_status.feedback_16_16 = fb;
-        portEXIT_CRITICAL_ISR(&s_status_mux);
-    }
-}
-
 esp_err_t usb_audio_bridge_configure(aes67_config_t *cfg)
 {
     if (cfg == NULL) {
@@ -288,7 +294,7 @@ esp_err_t usb_audio_bridge_start(aes67_node_handle_t node)
     const tinyusb_config_t tusb_cfg = {
         .port = TINYUSB_PORT_HIGH_SPEED_0,
         .task = {
-            .size = 4096,
+            .size = 8192,
             .priority = CONFIG_USB_AUDIO_BRIDGE_TASK_PRIO,
             .xCoreID = 1,
         },
@@ -307,14 +313,6 @@ esp_err_t usb_audio_bridge_start(aes67_node_handle_t node)
         ESP_LOGE(TAG, "tinyusb_driver_install failed: %s", esp_err_to_name(err));
         return err;
     }
-
-    /* We report AUDIO_FEEDBACK_METHOD_DISABLED and hand the driver explicit
-     * values from our PI controller instead. The driver only arms the SOF
-     * interrupt for its own compute methods, so keep SOF flowing ourselves:
-     * without it audiod_sof_isr -> tud_audio_feedback_interval_isr never
-     * fires and the host never converges to the PTP clock. SOF consumers are
-     * a bitmask, so this USER bit survives the driver's AUDIO-bit clear. */
-    tud_sof_cb_enable(true);
 
     if (aes67_node_get_session(node, &s_session) != ESP_OK ||
         aes67_node_get_audio(node, &s_audio) != ESP_OK) {

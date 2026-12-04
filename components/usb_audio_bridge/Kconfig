@@ -35,19 +35,26 @@ menu "USB Audio Class bridge"
     config USB_AUDIO_BRIDGE_TASK_PRIO
         int "USB bridge TinyUSB task priority"
         depends on USB_AUDIO_BRIDGE
-        default 10
-        range 3 20
+        default 20
+        range 3 25
         help
-            Priority of the TinyUSB device task pinned to core 1.
+            Priority of the TinyUSB device task pinned to core 1. This task
+            pumps every ISO transfer-complete event and re-arms the endpoints;
+            if it is starved by the audio tasks (priority 21), ISO packets are
+            silently lost and the stream stalls. Keep it at or above the
+            AES67 audio task priority (21 default).
 
     config USB_AUDIO_BRIDGE_FB_TARGET_FRAMES
         int "Feedback PI target capture-buffer level (frames)"
         depends on USB_AUDIO_BRIDGE
-        default 24
+        default 72
         range 8 480
         help
             Target level of the capture stream buffer, in 1 ms frames, that
-            the feedback PI controller steers the host towards.
+            the feedback PI controller steers the host towards. Must stay
+            above one RTP packet's worth of audio (48 frames at 48 kHz with
+            a 1 ms packet time) or the frame task starves and the outgoing
+            stream develops gaps; 1.5 packets is a good default.
 
     config USB_AUDIO_BRIDGE_FB_RANGE_PPM
         int "Feedback PI correction range (ppm)"

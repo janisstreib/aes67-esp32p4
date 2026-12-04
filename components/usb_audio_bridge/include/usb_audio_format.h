@@ -44,6 +44,12 @@ typedef struct {
 void     usb_audio_fb_ctrl_init(usb_audio_fb_ctrl_t *c);
 uint32_t usb_audio_fb_pi_step(usb_audio_fb_ctrl_t *c, int32_t level_frames);
 
+/* Scale the nominal feedback by the media clock's residual rate error.
+ * rate_error_ppb is parts per BILLION (as reported by
+ * aes67_node_get_clock_status); at 48 kHz HS the 16.16 LSB is ~2.6 ppm,
+ * so sub-LSB residuals round to the unscaled nominal. */
+uint32_t usb_audio_fb_nominal_scaled(uint32_t nominal_16_16, int32_t rate_error_ppb);
+
 #ifdef __cplusplus
 }
 #endif

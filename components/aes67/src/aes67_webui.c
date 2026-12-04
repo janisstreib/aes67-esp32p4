@@ -1007,7 +1007,8 @@ static void ws_push_work(void *arg)
     for (int i = 0; i < clients; i++) {
         esp_err_t ret = httpd_ws_send_frame_async(ctx->httpd, fds[i], &ws_pkt);
         if (ret != ESP_OK) {
-            ESP_LOGD(TAG, "WS send to fd=%d failed: %s", fds[i], esp_err_to_name(ret));
+            ESP_LOGD(TAG, "WS send to fd=%d failed: %s", fds[i],
+                     esp_err_to_name(ret));
         }
     }
 }

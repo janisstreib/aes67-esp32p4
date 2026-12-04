@@ -2,7 +2,7 @@ set(srcs "src/usb_audio_format.c"
          "src/usb_audio_fb.c"
          "src/usb_audio_bridge.c")
 set(reqs aes67)
-set(priv_reqs driver)
+set(priv_reqs driver esp_timer)
 
 if(CONFIG_USB_AUDIO_BRIDGE)
     list(APPEND srcs "src/uac_descriptors.c" "src/uac_callbacks.c")
@@ -14,6 +14,9 @@ if(CONFIG_USB_AUDIO_BRIDGE)
     # usbd.c) and this component all see the same values.
     set(usb_audio_defs
         "-DCFG_TUD_AUDIO=1"
+        # ISO traffic + SOF fill the usbd event queue in bursts; the 16-event
+        # default overflows (assert panic from the dwc2 ISR) under playback.
+        "-DCFG_TUD_TASK_QUEUE_SZ=256"
         "-DCFG_TUD_AUDIO_ENABLE_EP_IN=1"
         "-DCFG_TUD_AUDIO_ENABLE_EP_OUT=1"
         "-DCFG_TUD_AUDIO_ENABLE_FEEDBACK_EP=1"
@@ -39,4 +42,9 @@ endif()
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "include"
                        REQUIRES ${reqs}
-                       PRIV_REQUIRES ${priv_reqs})
+                       PRIV_REQUIRES ${priv_reqs}
+                       WHOLE_ARCHIVE)
+# WHOLE_ARCHIVE is required: the UAC2 class-driver overrides in uac_callbacks.c
+# (tud_audio_* strong symbols overriding TinyUSB weak defaults) would otherwise
+# never be pulled from the static archive — the weak defaults already satisfy
+# every reference, so the linker skips the object entirely.

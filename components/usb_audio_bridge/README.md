@@ -73,6 +73,6 @@ apply them to the audio; the WebUI shows bridge status as read-only controls.
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `USB_AUDIO_BRIDGE` | n | Enable the bridge (needs a SoC with OTG, e.g. ESP32-P4). |
-| `USB_AUDIO_BRIDGE_TASK_PRIO` | 10 (3..20) | Priority of the bridge worker task (core 1). |
+| `USB_AUDIO_BRIDGE_TASK_PRIO` | 20 (3..25) | Priority of the TinyUSB device task (core 1). Must stay at/above the AES67 audio task priority (21) or ISO packets are silently lost. |
 | `USB_AUDIO_BRIDGE_FB_TARGET_FRAMES` | 24 (8..480) | Capture-buffer level the PI controller steers to (frames). |
 | `USB_AUDIO_BRIDGE_FB_RANGE_PPM` | 1000 (100..5000) | Max feedback deviation from nominal in ppm. |

@@ -419,19 +419,19 @@ static esp_err_t ctl_usb_set_ro(void *ud, int32_t v)
 static void register_usb_bridge_controls(aes67_webui_handle_t webui)
 {
     const aes67_webui_control_t ctl[] = {
-        { .name = "usb.enumerated", .label = "USB host attached", .unit = "",
+        { .name = "usb_enumerated", .label = "USB host attached", .unit = "",
           .min = 0, .max = 1, .step = 1,
           .get = ctl_usb_enumerated_get, .set = ctl_usb_set_ro },
-        { .name = "usb.streaming", .label = "USB streaming", .unit = "",
+        { .name = "usb_streaming", .label = "USB streaming", .unit = "",
           .min = 0, .max = 1, .step = 1,
           .get = ctl_usb_streaming_get, .set = ctl_usb_set_ro },
-        { .name = "usb.feedback_ppm", .label = "USB feedback", .unit = "ppm",
+        { .name = "usb_feedback_ppm", .label = "USB feedback", .unit = "ppm",
           .min = INT32_MIN, .max = INT32_MAX, .step = 1,
           .get = ctl_usb_feedback_ppm_get, .set = ctl_usb_set_ro },
-        { .name = "usb.rx_drops", .label = "USB RX drops", .unit = "",
+        { .name = "usb_rx_drops", .label = "USB RX drops", .unit = "",
           .min = INT32_MIN, .max = INT32_MAX, .step = 1,
           .get = ctl_usb_rx_drops_get, .set = ctl_usb_set_ro },
-        { .name = "usb.tx_underflows", .label = "USB TX underflows", .unit = "",
+        { .name = "usb_tx_underflows", .label = "USB TX underflows", .unit = "",
           .min = INT32_MIN, .max = INT32_MAX, .step = 1,
           .get = ctl_usb_tx_underflows_get, .set = ctl_usb_set_ro },
     };

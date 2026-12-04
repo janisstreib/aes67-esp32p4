@@ -134,12 +134,16 @@ menu "AES67 RAVENNA Component"
 
     config AES67_TASK_PRIORITY_AUDIO
         int "Audio frame task priority"
-        default 21
+        default 24
         range 1 25
         help
             FreeRTOS priority of the frame task (TIC) and of the playback task
-            in callback/stream-buffer output modes. Just below the I2S/EMAC
-            interrupt-driven work.
+            in callback/stream-buffer output modes. Must stay above lwIP's
+            TCPIP task priority (CONFIG_LWIP_TCPIP_TASK_PRIO, default 23):
+            the TIC sends one packet per millisecond and a TCP send burst
+            that preempts it stalls the RTP clock and audibly glitches
+            every stream (including the USB bridge's). The per-tick work is
+            microseconds, so preempting webserver bursts is harmless.
 
     config AES67_TASK_PRIORITY_SAP
         int "SAP task priority"

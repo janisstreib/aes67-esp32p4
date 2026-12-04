@@ -66,13 +66,7 @@ char const *desc_bridge_strings[] = {
 #define EPNUM_AUDIO_IN  0x81
 #define EPNUM_AUDIO_FB  0x82
 
-/* Entity IDs */
-#define UAC2_ENTITY_CLOCK        0x04
-#define UAC2_ENTITY_SPK_STREAM   0x01 /* Input Terminal: USB streaming in   */
-#define UAC2_ENTITY_SPK_FEATURE  0x02 /* Feature Unit: playback volume/mute */
-#define UAC2_ENTITY_SPK_TERM     0x03 /* Output Terminal: desktop speaker   */
-#define UAC2_ENTITY_MIC_TERM     0x11 /* Input Terminal: generic microphone */
-#define UAC2_ENTITY_MIC_STREAM   0x13 /* Output Terminal: USB streaming out */
+/* Entity IDs live in usb_audio_internal.h (shared with uac_callbacks.c) */
 
 #define AC_ENTITY_DESC_LEN (TUD_AUDIO20_DESC_CLK_SRC_LEN + \
     TUD_AUDIO20_DESC_INPUT_TERM_LEN + TUD_AUDIO20_DESC_FEATURE_UNIT_LEN(2) + \

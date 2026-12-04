@@ -16,10 +16,16 @@
 
 void usb_audio_fb_ctrl_init(usb_audio_fb_ctrl_t *c)
 {
-    c->target_frames  = 24;         /* half a 1 ms packet of 48 frames */
+    c->target_frames  = 144;        /* ~3 packets of 48 frames of slack */
     c->range_ppm      = 1000;
-    c->kp_x16         = 65536;      /* 1.0 feedback unit per frame of error */
-    c->ki_x16         = 16;
+    /* Plant: level integrates the rate error (frames/s = 48000 * ppm).
+     * kp = 0.1 (16.16) moves a full-target error (~144 frames) at ~6 ppm,
+     * i.e. ~0.5 s recovery. ki trims a persistent offset at ~15 ppm/s per
+     * frame of error, bounded by FB_INTEGRAL_MAX to ~16 ppm. Hotter gains
+     * limit-cycle the buffer through the TIC stall line (audible
+     * re-anchor bursts on the receiver). */
+    c->kp_x16         = 6500;
+    c->ki_x16         = 1000;
     c->integral       = 0;
     c->nominal_16_16  = 6u << 16;
     c->prev_fb        = c->nominal_16_16;
@@ -73,4 +79,10 @@ uint32_t usb_audio_fb_pi_step(usb_audio_fb_ctrl_t *c, int32_t level_frames)
 
     c->prev_fb = (uint32_t)fb;
     return (uint32_t)fb;
+}
+
+uint32_t usb_audio_fb_nominal_scaled(uint32_t nominal_16_16, int32_t rate_error_ppb)
+{
+    int64_t scaled = ((int64_t)nominal_16_16 * (1000000000LL + rate_error_ppb)) / 1000000000LL;
+    return (uint32_t)scaled;
 }

@@ -119,6 +119,24 @@ static void test_pi_slew_limited(void)
     }
 }
 
+static void test_nominal_ppb_scaling(void)
+{
+    /* rate_error_ppb is parts per BILLION: +1000000 ppb (+1000 ppm) must
+     * scale nominal by ~+1000 ppm (delta ~393 in 16.16 at 6<<16), not by
+     * 1000x that (the ppb-as-ppm bug that drove the host clock wild). */
+    uint32_t nom = 6u << 16;
+    CHECK(usb_audio_fb_nominal_scaled(nom, 0) == nom);
+    CHECK(usb_audio_fb_nominal_scaled(nom, 1000) == nom); /* sub-LSB, rounds to nominal */
+
+    uint32_t up = usb_audio_fb_nominal_scaled(nom, 1000000);
+    int64_t d_up = (int64_t)up - (int64_t)nom;
+    CHECK(up > nom && d_up > 300 && d_up < 500);
+
+    uint32_t down = usb_audio_fb_nominal_scaled(nom, -1000000);
+    int64_t d_down = (int64_t)nom - (int64_t)down;
+    CHECK(down < nom && d_down > 300 && d_down < 500);
+}
+
 int main(void)
 {
     test_unpack_sign_extension();
@@ -128,6 +146,7 @@ int main(void)
     test_pi_clamps();
     test_pi_converges();
     test_pi_slew_limited();
+    test_nominal_ppb_scaling();
 
     if (failures) {
         fprintf(stderr, "usb_bridge_test: %d failure(s)\n", failures);

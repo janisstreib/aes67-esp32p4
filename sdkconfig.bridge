@@ -1,6 +1,10 @@
 # USB Audio Class bridge enabled (test/bench configuration overlay;
 # stacked on top of sdkconfig.defaults via SDKCONFIG_DEFAULTS).
 CONFIG_USB_AUDIO_BRIDGE=y
-CONFIG_USB_AUDIO_BRIDGE_TASK_PRIO=10
-CONFIG_USB_AUDIO_BRIDGE_FB_TARGET_FRAMES=24
+CONFIG_USB_AUDIO_BRIDGE_TASK_PRIO=20
+CONFIG_USB_AUDIO_BRIDGE_FB_TARGET_FRAMES=144
 CONFIG_USB_AUDIO_BRIDGE_FB_RANGE_PPM=1000
+# RTP TX within the Dante/AES67 multicast prefix used on this network
+# (X32 card configured to 239.170.x.x in Dante Controller; default
+# 239.69.0.1 sits outside it and receivers never engage).
+CONFIG_AES67_RTP_MCAST_BASE="239.170.250.1"
