@@ -73,6 +73,36 @@ apply them to the audio; the WebUI shows bridge status as read-only controls.
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `USB_AUDIO_BRIDGE` | n | Enable the bridge (needs a SoC with OTG, e.g. ESP32-P4). |
-| `USB_AUDIO_BRIDGE_TASK_PRIO` | 20 (3..25) | Priority of the TinyUSB device task (core 1). Must stay at/above the AES67 audio task priority (21) or ISO packets are silently lost. |
-| `USB_AUDIO_BRIDGE_FB_TARGET_FRAMES` | 24 (8..480) | Capture-buffer level the PI controller steers to (frames). |
-| `USB_AUDIO_BRIDGE_FB_RANGE_PPM` | 1000 (100..5000) | Max feedback deviation from nominal in ppm. |
+| `USB_AUDIO_BRIDGE_TASK_PRIO` | 20 (3..25) | Priority of the TinyUSB device task (core 1). Must stay at/above the AES67 audio task priority or ISO packets are silently lost. |
+| `USB_AUDIO_BRIDGE_FB_TARGET_FRAMES` | 480 (8..2000) | Capture-buffer level the PI controller steers to (frames). 480 frames = ~10 ms of backlog: enough slack that a USB burst cannot dip below one packet. |
+| `USB_AUDIO_BRIDGE_FB_RANGE_PPM` | 20000 (1000..50000) | Max feedback deviation from nominal in ppm. Sets how much of a buffer deficit the controller may recover per step; 20000 gives ~7 frames/ms recovery. |
+
+## Configuration notes for the default image
+
+`sdkconfig.bridge` collects the settings the default image was tuned with
+(`idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bridge" ...`):
+
+- `CONFIG_USB_AUDIO_BRIDGE=y`, `USB_AUDIO_BRIDGE_TASK_PRIO=20`,
+  `USB_AUDIO_BRIDGE_FB_TARGET_FRAMES=480`,
+  `USB_AUDIO_BRIDGE_FB_RANGE_PPM=20000`.
+- `CONFIG_AES67_RTP_MCAST_BASE="239.170.250.1"` — a private multicast range
+  so the node's own sources do not collide with Dante traffic on the LAN.
+- Core scheduling (required, not bridge-specific):
+  `CONFIG_AES67_TASK_PRIORITY_AUDIO=24` must stay **above** the lwIP TCPIP
+  task priority (`CONFIG_LWIP_TCPIP_TASK_PRIO`, default 23). TCP send bursts
+  (WebUI, HTTP) preempting the audio task stall the RTP packet clock and are
+  audible as periodic glitches on every stream. Management traffic is TCP
+  anyway — keep it below audio.
+
+## Latency
+
+Board-side measured budget (1 ms packet time, 48 kHz):
+
+- **Speaker path** (USB in -> network out): capture backlog as steered by the
+  PI controller (~10 ms at the default target) + 1 ms packet time + ~1 ms USB
+  microframe cadence ≈ **~12 ms** from host playback to the network.
+  (Receivers add their own playout/jitter buffer; Dante/AES67 receivers
+  typically 1-10 ms more.)
+- **Microphone path** (network in -> USB out): RTP receive jitter buffer
+  (~2 ms) + USB ISO IN FIFO (SW buffer sized at ~5 ms) ≈ **~7 ms** from the
+  network to the host's recording input.
