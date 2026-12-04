@@ -16,8 +16,9 @@ sdp_test: $(SRCS) $(wildcard stubs/*.h) $(wildcard $(COMP)/include/*.h)
 usb_bridge_test: $(BRIDGE_TEST_SRCS) $(wildcard $(BRIDGE)/include/*.h)
 	$(CC) $(CFLAGS) -I $(BRIDGE)/include -o $@ $(BRIDGE_TEST_SRCS)
 
-run: sdp_test
+run: sdp_test usb_bridge_test
 	./sdp_test
+	./usb_bridge_test
 
 clean:
 	rm -f sdp_test usb_bridge_test

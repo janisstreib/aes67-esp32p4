@@ -50,6 +50,12 @@ uint32_t usb_audio_fb_pi_step(usb_audio_fb_ctrl_t *c, int32_t level_frames);
  * so sub-LSB residuals round to the unscaled nominal. */
 uint32_t usb_audio_fb_nominal_scaled(uint32_t nominal_16_16, int32_t rate_error_ppb);
 
+/* Exponential moving average for noisy rate-error estimates: the clock's
+ * raw rate_error_ppb swings thousands of ppb between updates, and feeding
+ * that straight into the feedback nominal jitters the host's send clock.
+ * shift 12 gives a ~0.5 s time constant at the worker's update rate. */
+int32_t  usb_audio_fb_ema_ppb(int32_t ema, int32_t sample, int shift);
+
 #ifdef __cplusplus
 }
 #endif

@@ -87,21 +87,42 @@ static void test_pi_clamps(void)
 
 static void test_pi_converges(void)
 {
-    /* Simulated host: buffer level evolves as level += (fb>>16) - 6 per
-     * step (the host sends at the rate we report; the TIC drains at the
-     * true 6.0 rate). With a correct controller the error must shrink. */
+    /* Simulated host with a fractional-rate plant: the host consumes the
+     * 16.16 feedback directly, so the buffer level drifts by
+     * corr * 48 / nominal per millisecond step (corr = fb - 6<<16). The
+     * drift is fractional (< 1 frame per step at any sane gain), so the
+     * level must be tracked in floating point. */
     usb_audio_fb_ctrl_t c;
     usb_audio_fb_ctrl_init(&c);
-    int32_t level = c.target_frames + 500;
-    int32_t err0 = level - c.target_frames;
-    for (int i = 0; i < 1000; i++) {
-        uint32_t fb = usb_audio_fb_pi_step(&c, level);
-        level += (int32_t)(fb >> 16) - 6;
+    double level = c.target_frames + 500;
+    int32_t err0 = 500;
+    for (int i = 0; i < 2000; i++) {
+        uint32_t fb = usb_audio_fb_pi_step(&c, (int32_t)level);
+        int64_t corr = (int64_t)fb - (int64_t)(6u << 16);
+        level += (double)corr * 48.0 / (double)(6u << 16);
     }
-    int32_t err1 = level - c.target_frames;
+    int32_t err1 = (int32_t)(level - c.target_frames);
     if (err1 < 0) err1 = -err1;
     if (err0 < 0) err0 = -err0;
     CHECK(err1 < err0 / 10);
+}
+
+static void test_ema_smoothing(void)
+{
+    /* A single noisy sample must barely move the average; a constant
+     * input must be tracked without overshoot. */
+    int32_t ema = 0;
+    ema = usb_audio_fb_ema_ppb(ema, 10000, 12);
+    if (ema > 10000 / 100) {
+        CHECK(0);
+    }
+    for (int i = 0; i < 50000; i++) {
+        ema = usb_audio_fb_ema_ppb(ema, 10000, 12);
+    }
+    int32_t d = ema - 10000;
+    if (d < 0) d = -d;
+    /* Rounding-to-nearest quantizes to +/-2^(shift-1) of the sample. */
+    CHECK(d < (1 << 12));
 }
 
 static void test_pi_slew_limited(void)
@@ -145,6 +166,7 @@ int main(void)
     test_pi_nominal_and_direction();
     test_pi_clamps();
     test_pi_converges();
+    test_ema_smoothing();
     test_pi_slew_limited();
     test_nominal_ppb_scaling();
 

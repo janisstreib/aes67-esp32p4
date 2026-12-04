@@ -40,6 +40,7 @@ static portMUX_TYPE s_fb_mux = portMUX_INITIALIZER_UNLOCKED;
 static usb_audio_fb_ctrl_t s_fb_ctrl;
 static uint32_t s_capture_level_frames; /* capture buffer level, frames */
 static int64_t s_last_fb_us;            /* last PI step, microseconds */
+static int32_t s_rate_ema;              /* EMA of media-clock rate error, ppb */
 
 #define BRIDGE_SRC_NONE   0xFF
 #define FB_NOMINAL_16_16  (6UL << 16) /* 48000 samples / 8000 microframes per s */
@@ -88,8 +89,13 @@ static void bridge_worker(void *arg)
 
         aes67_clock_status_t st;
         if (aes67_node_get_clock_status(s_node, &st) == ESP_OK) {
+            /* EMA-smooth the clock's residual rate before feeding the PI:
+             * the raw ppb estimate is noisy at ±1000s and would jitter the
+             * host clock. shift 12 at up to 8 iterations/ms gives a ~0.5 s
+             * time constant. */
+            s_rate_ema = usb_audio_fb_ema_ppb(s_rate_ema, st.rate_error_ppb, 12);
             uint32_t nominal = usb_audio_fb_nominal_scaled(FB_NOMINAL_16_16,
-                                                           st.rate_error_ppb);
+                                                           s_rate_ema);
             portENTER_CRITICAL(&s_fb_mux);
             s_fb_ctrl.nominal_16_16 = nominal;
             portEXIT_CRITICAL(&s_fb_mux);
